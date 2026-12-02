@@ -30,9 +30,10 @@ svg{display:block;width:100%;height:auto}
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .chip{flex:1 1 22%;min-width:72px;font:inherit;font-weight:700;padding:12px 6px;border-radius:12px;border:2px solid var(--teal);background:transparent;color:var(--teal);cursor:pointer}
+.chips.texts .chip{flex:1 1 30%}
 .chip[aria-pressed="true"]{background:var(--teal);color:var(--teal-ink)}
 .chip:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
-.read{font-size:1.2rem;line-height:2;background:var(--surface);border:2px solid var(--teal);border-radius:14px;padding:16px;margin:12px 0}
+.read{white-space:pre-line;font-size:1.2rem;line-height:2;background:var(--surface);border:2px solid var(--teal);border-radius:14px;padding:16px;margin:12px 0}
 .meter{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:6px 0}.meter span{display:block;height:100%;width:0;background:var(--accent);transition:width .08s}
 .row{display:flex;gap:10px}.row .btn{margin-top:6px}
 .warn{color:var(--accent);font-weight:700}
@@ -45,9 +46,12 @@ svg{display:block;width:100%;height:auto}
 // マイクの声を 指定した時間だけ遅らせて イヤホンに返す（遅延聴覚フィードバック）。録音も送信もしない。
 const DELAYS=[0,100,200,300];
 const TEXTS=[
- {t:"遅れた声",s:"自分の声が少し遅れて耳に返ってくると、話すのが遅くなったり、同じ音をくり返したりしてしまいます。これを遅延聴覚フィードバックと呼びます。遅れが約0.2秒のとき、最も話しにくくなることが知られています。"},
- {t:"運動制御",s:"私たちの動きは、結果を感じ取って直すフィードバック制御と、前もって計画したとおりに動くフィードフォワード制御を組み合わせて行われています。速い動きでは、感覚の情報が届くのを待っていられません。"},
- {t:"演奏",s:"演奏家は、指をどう動かせばどんな音が出るかを、長い練習を通して身につけていきます。覚えた曲は、自分の音が聞こえなくても、かなり正確に弾くことができます。"}];
+ {t:"早口言葉A",how:"3回続けて、できるだけ速く読む",s:"生麦生米生卵\n隣の客はよく柿食う客だ"},
+ {t:"早口言葉B",how:"3回続けて、できるだけ速く読む",s:"東京特許許可局\n赤巻紙青巻紙黄巻紙\nバスガス爆発"},
+ {t:"早口言葉C",how:"3回続けて、できるだけ速く読む",s:"坊主が屏風に上手に坊主の絵を描いた"},
+ {t:"遅れた声",how:"ふつうの速さで読む",s:"自分の声が少し遅れて耳に返ってくると、話すのが遅くなったり、同じ音をくり返したりしてしまいます。これを遅延聴覚フィードバックと呼びます。遅れが約0.2秒のとき、最も話しにくくなることが知られています。"},
+ {t:"運動制御",how:"ふつうの速さで読む",s:"私たちの動きは、結果を感じ取って直すフィードバック制御と、前もって計画したとおりに動くフィードフォワード制御を組み合わせて行われています。速い動きでは、感覚の情報が届くのを待っていられません。"},
+ {t:"演奏",how:"ふつうの速さで読む",s:"演奏家は、指をどう動かせばどんな音が出るかを、長い練習を通して身につけていきます。覚えた曲は、自分の音が聞こえなくても、かなり正確に弾くことができます。"}];
 let ctx=null, stream=null, src=null, delay=null, gain=null, limiter=null, analyser=null, outAn=null, raf=0, cur=0, textI=0, t0=null, results=[];
 const app=document.getElementById("app");
 const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -56,7 +60,7 @@ function intro(){
   <h1>遅れて返る声で読んでみよう</h1>
   <p class="lead">自分の声が少し遅れて聞こえると、すらすら読めるでしょうか。</p>
   <div class="panel"><h2>やり方</h2>
-    <ol><li><b>イヤホンをつける</b>（スピーカーだとキーンという音が出ます）</li><li>「マイクを使う」を押して、マイクを許可する</li><li><b>音量を合わせる</b>（イヤホンの声が、自分の声より大きく聞こえるように）</li><li>まず<b>遅れ0</b>で、画面の文章を声に出して読む</li><li>次に<b>遅れ200</b>で同じ文章を読み、比べる</li></ol>
+    <ol><li><b>イヤホンをつける</b>（スピーカーだとキーンという音が出ます）</li><li>「マイクを使う」を押して、マイクを許可する</li><li><b>音量を合わせる</b>（イヤホンの声が、自分の声より大きく聞こえるように）</li><li><b>読む文章をえらぶ</b>（早口言葉や説明文）</li><li>まず<b>遅れ0</b>で、えらんだ文章を声に出して読む</li><li>次に<b>遅れ200</b>で同じ文章を読み、比べる</li></ol>
     <p class="hint">小さな声でも試せます。読む時間を計ることもできます。</p></div>
   <div class="panel"><h2>はじめる前に</h2>
     <ul><li><b>耳をふさぐタイプ（カナル型）のイヤホン</b>だと、自分の声が直接聞こえにくく、効果がわかりやすくなります</li><li><b>有線のイヤホンがおすすめ</b>です。Bluetoothのイヤホンは、それだけで0.1〜0.3秒ほど遅れます</li><li>声は録音も送信もしません（この端末の中で遅らせて返すだけ）</li><li>参加は自由です。話しにくくなるのはこの体験の目的ですが、つらいときはすぐにやめてください</li><li>ほかの人の話を妨げるために使わないでください</li></ul></div>
@@ -111,7 +115,10 @@ function main(){
   <div class="chips" role="group" aria-label="遅れ">${DELAYS.map(d=>`<button class="chip" data-d="${d}" aria-pressed="${d===cur}">${d} ms</button>`).join("")}</div>
   <div class="meter" aria-hidden="true"><span id="lv"></span></div>
   <p class="hint">声の大きさ（オレンジが動けばマイクは働いています）</p>
-  <div class="chips" role="group" aria-label="文章">${TEXTS.map((x,i)=>`<button class="chip" data-t="${i}" aria-pressed="${i===textI}">${esc(x.t)}</button>`).join("")}</div>
+  <div class="panel"><h2>読む文章をえらぶ</h2>
+  <p class="hint">ボタンを押すと、下の文章が変わります。早口言葉がいちばんわかりやすいです。</p>
+  <div class="chips texts" role="group" aria-label="読む文章">${TEXTS.map((x,i)=>`<button class="chip" data-t="${i}" aria-pressed="${i===textI}">${esc(x.t)}</button>`).join("")}</div></div>
+  <p class="status" id="how">${esc(TEXTS[textI].how)}</p>
   <div class="read" id="rd">${esc(TEXTS[textI].s)}</div>
   <div class="row"><button class="btn" id="tm">読む時間を計る</button></div>
   <div class="panel"><h2>読んだ時間</h2><table id="res"><tr><th>遅れ</th><th>文章</th><th>時間</th></tr></table>
@@ -121,7 +128,7 @@ function main(){
   ${L!==null?`<p class="small">この端末で加わる遅れの目安：約${L} ms（ボタンの遅れに上乗せされます）</p>`:""}
   <button class="btn ghost" id="stop">終わる（マイクを止める）</button>`;
   app.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{ cur=+b.dataset.d; delay.delayTime.setValueAtTime(cur/1000, ctx.currentTime); app.querySelectorAll("[data-d]").forEach(x=>x.setAttribute("aria-pressed", String(+x.dataset.d===cur))); });
-  app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{ textI=+b.dataset.t; document.getElementById("rd").textContent=TEXTS[textI].s; app.querySelectorAll("[data-t]").forEach(x=>x.setAttribute("aria-pressed", String(+x.dataset.t===textI))); });
+  app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{ textI=+b.dataset.t; document.getElementById("rd").textContent=TEXTS[textI].s; document.getElementById("how").textContent=TEXTS[textI].how; app.querySelectorAll("[data-t]").forEach(x=>x.setAttribute("aria-pressed", String(+x.dataset.t===textI))); });
   document.getElementById("vol").oninput=e=>{ gain.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.02); };
   const tm=document.getElementById("tm");
   tm.onclick=()=>{ if(t0===null){ t0=performance.now(); tm.textContent="読み終わった（止める）"; }
