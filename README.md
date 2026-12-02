@@ -10,4 +10,3 @@
 
 参考：Kurihara, K., & Tsukada, K. (2012). SpeechJammer: A system utilizing artificial speech disturbance with delayed auditory feedback. arXiv:1202.6106.
 
-公開：GitHub Pages（Settings → Pages → Branch: main / root）
