@@ -48,7 +48,7 @@ const TEXTS=[
  {t:"遅れた声",s:"自分の声が少し遅れて耳に返ってくると、話すのが遅くなったり、同じ音をくり返したりしてしまいます。これを遅延聴覚フィードバックと呼びます。遅れが約0.2秒のとき、最も話しにくくなることが知られています。"},
  {t:"運動制御",s:"私たちの動きは、結果を感じ取って直すフィードバック制御と、前もって計画したとおりに動くフィードフォワード制御を組み合わせて行われています。速い動きでは、感覚の情報が届くのを待っていられません。"},
  {t:"演奏",s:"演奏家は、指をどう動かせばどんな音が出るかを、長い練習を通して身につけていきます。覚えた曲は、自分の音が聞こえなくても、かなり正確に弾くことができます。"}];
-let ctx=null, stream=null, src=null, delay=null, gain=null, analyser=null, raf=0, cur=0, textI=0, t0=null, results=[];
+let ctx=null, stream=null, src=null, delay=null, gain=null, limiter=null, analyser=null, outAn=null, raf=0, cur=0, textI=0, t0=null, results=[];
 const app=document.getElementById("app");
 const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function intro(){
@@ -56,10 +56,10 @@ function intro(){
   <h1>遅れて返る声で読んでみよう</h1>
   <p class="lead">自分の声が少し遅れて聞こえると、すらすら読めるでしょうか。</p>
   <div class="panel"><h2>やり方</h2>
-    <ol><li><b>イヤホンをつける</b>（スピーカーだとキーンという音が出ます）</li><li>「マイクを使う」を押して、マイクを許可する</li><li>まず<b>遅れ0</b>で、画面の文章を声に出して読む</li><li>次に<b>遅れ200</b>で同じ文章を読み、比べる</li></ol>
+    <ol><li><b>イヤホンをつける</b>（スピーカーだとキーンという音が出ます）</li><li>「マイクを使う」を押して、マイクを許可する</li><li><b>音量を合わせる</b>（イヤホンの声が、自分の声より大きく聞こえるように）</li><li>まず<b>遅れ0</b>で、画面の文章を声に出して読む</li><li>次に<b>遅れ200</b>で同じ文章を読み、比べる</li></ol>
     <p class="hint">小さな声でも試せます。読む時間を計ることもできます。</p></div>
   <div class="panel"><h2>はじめる前に</h2>
-    <ul><li><b>有線のイヤホンがおすすめ</b>です。Bluetoothのイヤホンは、それだけで0.1〜0.3秒ほど遅れます</li><li>声は録音も送信もしません（この端末の中で遅らせて返すだけ）</li><li>参加は自由です。話しにくくなるのはこの体験の目的ですが、つらいときはすぐにやめてください</li><li>ほかの人の話を妨げるために使わないでください</li></ul></div>
+    <ul><li><b>耳をふさぐタイプ（カナル型）のイヤホン</b>だと、自分の声が直接聞こえにくく、効果がわかりやすくなります</li><li><b>有線のイヤホンがおすすめ</b>です。Bluetoothのイヤホンは、それだけで0.1〜0.3秒ほど遅れます</li><li>声は録音も送信もしません（この端末の中で遅らせて返すだけ）</li><li>参加は自由です。話しにくくなるのはこの体験の目的ですが、つらいときはすぐにやめてください</li><li>ほかの人の話を妨げるために使わないでください</li></ul></div>
   <button class="btn" id="start">マイクを使う</button>
   <p class="small">知覚・認知心理学特殊Ⅰ 第9回 遅延聴覚フィードバックの体験（自作の簡易版）。</p>`;
   document.getElementById("start").onclick=startMic;
@@ -71,17 +71,41 @@ async function startMic(){
     stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
     if(ctx.state==="suspended") await ctx.resume();
     src=ctx.createMediaStreamSource(stream); delay=ctx.createDelay(1.0); gain=ctx.createGain(); analyser=ctx.createAnalyser(); analyser.fftSize=512;
-    gain.gain.value=1.0; delay.delayTime.value=0;
-    src.connect(analyser); src.connect(delay); delay.connect(gain); gain.connect(ctx.destination);
-    main();
+    limiter=ctx.createDynamicsCompressor(); limiter.threshold.value=-6; limiter.knee.value=0; limiter.ratio.value=20; limiter.attack.value=0.003; limiter.release.value=0.1;
+    outAn=ctx.createAnalyser(); outAn.fftSize=512;
+    gain.gain.value=3.0; delay.delayTime.value=0; cur=0;
+    src.connect(analyser); src.connect(delay); delay.connect(gain); gain.connect(limiter); limiter.connect(outAn); limiter.connect(ctx.destination);
+    calib();
   }catch(e){
     app.innerHTML=`<h1>マイクが使えませんでした</h1><p>ブラウザの設定でマイクを許可してから、もう一度開いてください。</p><p class="small">${esc(String(e&&e.message||e))}</p><button class="btn" id="back">最初にもどる</button>`;
     document.getElementById("back").onclick=intro;
   }
 }
+
+function meterLoop(ids){ cancelAnimationFrame(raf); const bi=new Uint8Array(512), bo=new Uint8Array(512);
+  const lvl=(an,buf)=>{ an.getByteTimeDomainData(buf); let m=0; for(const v of buf) m=Math.max(m,Math.abs(v-128)); return Math.min(100,m/128*250); };
+  const loop=()=>{ const a=document.getElementById(ids[0]); if(a) a.style.width=lvl(analyser,bi)+"%"; if(ids[1]){ const o=document.getElementById(ids[1]); if(o) o.style.width=lvl(outAn,bo)+"%"; } raf=requestAnimationFrame(loop); }; loop(); }
+function calib(){
+  cur=0; delay.delayTime.setValueAtTime(0, ctx.currentTime);
+  app.innerHTML=`
+  <p class="hint">準備：音量を合わせる</p>
+  <h1>イヤホンの声を大きくする</h1>
+  <div class="panel"><ol><li>「あー」「いち、に、さん」など、ふつうの声で話し続ける</li><li>イヤホンから返る自分の声が、<b>耳に直接聞こえる自分の声よりはっきり大きく</b>なるまで、下のつまみを右へ動かす</li><li>音が割れる、耳が痛いときは、すぐに左へ戻す</li></ol>
+  <p class="hint">小さめの声で話すと、返る声との差がわかりやすくなります。</p></div>
+  <p class="hint">マイクに入る声</p><div class="meter"><span id="lin"></span></div>
+  <p class="hint">イヤホンに返す声</p><div class="meter"><span id="lout"></span></div>
+  <label class="hint" for="cv">返す声の大きさ：<b id="cvv">${gain.gain.value.toFixed(1)}</b> 倍</label>
+  <input id="cv" type="range" min="0" max="8" step="0.1" value="${gain.gain.value}" style="width:100%">
+  <p class="warn">耳を傷めないよう、上げすぎに注意してください。</p>
+  <button class="btn" id="ok">合わせた（次へ）</button>`;
+  const cv=document.getElementById("cv"), cvv=document.getElementById("cvv");
+  cv.oninput=e=>{ gain.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.02); cvv.textContent=(+e.target.value).toFixed(1); };
+  document.getElementById("ok").onclick=main;
+  meterLoop(["lin","lout"]);
+}
 function lat(){ const b=(ctx.baseLatency||0)+(ctx.outputLatency||0); return b>0?Math.round(b*1000):null; }
 function main(){
-  const L=lat();
+  const L=lat(); delay.delayTime.setValueAtTime(cur/1000, ctx.currentTime);
   app.innerHTML=`
   <p class="hint">遅れ（自分の声が返ってくるまでの時間）</p>
   <div class="chips" role="group" aria-label="遅れ">${DELAYS.map(d=>`<button class="chip" data-d="${d}" aria-pressed="${d===cur}">${d} ms</button>`).join("")}</div>
@@ -92,21 +116,20 @@ function main(){
   <div class="row"><button class="btn" id="tm">読む時間を計る</button></div>
   <div class="panel"><h2>読んだ時間</h2><table id="res"><tr><th>遅れ</th><th>文章</th><th>時間</th></tr></table>
   <p class="hint">遅れ0と遅れ200で比べてみよう。</p></div>
-  <label class="hint" for="vol">返す声の大きさ</label><input id="vol" type="range" min="0" max="2" step="0.1" value="${gain.gain.value}" style="width:100%">
+  <label class="hint" for="vol">返す声の大きさ</label><input id="vol" type="range" min="0" max="8" step="0.1" value="${gain.gain.value}" style="width:100%">
+  <button class="btn ghost" id="recal">音量を合わせ直す</button>
   ${L!==null?`<p class="small">この端末で加わる遅れの目安：約${L} ms（ボタンの遅れに上乗せされます）</p>`:""}
   <button class="btn ghost" id="stop">終わる（マイクを止める）</button>`;
   app.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{ cur=+b.dataset.d; delay.delayTime.setValueAtTime(cur/1000, ctx.currentTime); app.querySelectorAll("[data-d]").forEach(x=>x.setAttribute("aria-pressed", String(+x.dataset.d===cur))); });
   app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{ textI=+b.dataset.t; document.getElementById("rd").textContent=TEXTS[textI].s; app.querySelectorAll("[data-t]").forEach(x=>x.setAttribute("aria-pressed", String(+x.dataset.t===textI))); });
-  document.getElementById("vol").oninput=e=>{ gain.gain.value=+e.target.value; };
+  document.getElementById("vol").oninput=e=>{ gain.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.02); };
   const tm=document.getElementById("tm");
   tm.onclick=()=>{ if(t0===null){ t0=performance.now(); tm.textContent="読み終わった（止める）"; }
     else{ const s=(performance.now()-t0)/1000; t0=null; tm.textContent="読む時間を計る"; results.push({d:cur,t:TEXTS[textI].t,s}); drawRes(); } };
   drawRes();
   document.getElementById("stop").onclick=stopMic;
-  const lv=document.getElementById("lv"), buf=new Uint8Array(analyser.fftSize);
-  cancelAnimationFrame(raf);
-  const loop=()=>{ analyser.getByteTimeDomainData(buf); let m=0; for(const v of buf) m=Math.max(m,Math.abs(v-128)); lv.style.width=Math.min(100,m/128*250)+"%"; raf=requestAnimationFrame(loop); };
-  loop();
+  document.getElementById("recal").onclick=calib;
+  meterLoop(["lv"]);
 }
 function drawRes(){ const tb=document.getElementById("res"); if(!tb) return;
   tb.innerHTML=`<tr><th>遅れ</th><th>文章</th><th>時間</th></tr>`+results.map(r=>`<tr><td>${r.d} ms</td><td>${esc(r.t)}</td><td>${r.s.toFixed(1)} 秒</td></tr>`).join(""); }
